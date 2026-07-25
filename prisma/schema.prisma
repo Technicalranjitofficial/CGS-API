@@ -1,0 +1,651 @@
+// =============================================================================
+// CGS — CG School of Technology
+// Prisma Schema — MongoDB
+//
+// Architecture decisions:
+//   • Single User model with role-based access (no separate Admin model)
+//   • Module + Lesson models replace the JSON curriculum field on Course
+//   • LessonProgress tracks per-lesson completion, Enrollment tracks overall %
+//   • Orders are separate from Enrollments (order created → payment → enroll)
+//   • All monetary values stored in PAISE (smallest INR unit) as Int
+//   • Soft deletes via `deletedAt DateTime?` where data must be retained
+//   • Audit trail on every privileged action via AuditLog
+//
+// Swap guide (for onboarding devs):
+//   • All @db.ObjectId fields map to MongoDB ObjectId
+//   • @default(auto()) generates a new ObjectId on insert
+//   • @@unique([a, b]) creates a compound unique index
+//   • Json? fields store unstructured data (e.g. payment metadata)
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// All roles on the CGS platform.
+/// SUPER_ADMIN > ADMIN > INSTRUCTOR > MENTOR > MARKETING | SUPPORT | FINANCE > STUDENT
+enum UserRole {
+  SUPER_ADMIN  // Platform owner — full god mode
+  ADMIN        // Operations manager — manages users, courses, refunds
+  INSTRUCTOR   // Course creator — manages own courses + earnings
+  MENTOR       // Assigned to students for 1-on-1 support
+  MARKETING    // Coupons, campaigns, leads, blog
+  SUPPORT      // Tickets, refunds (limited), student queries
+  FINANCE      // Revenue reports, invoices, payouts (read-only financials)
+  STUDENT      // Default — purchases courses, watches lessons
+}
+
+/// Authentication provider. credentials = email+password, google = OAuth.
+enum AuthProvider {
+  CREDENTIALS
+  GOOGLE
+}
+
+/// Course publication lifecycle.
+enum CourseStatus {
+  DRAFT      // Not visible to students
+  PUBLISHED  // Live on catalog
+  ARCHIVED   // Hidden from catalog but enrolled students retain access
+}
+
+/// Student's enrollment lifecycle.
+enum EnrollmentStatus {
+  ACTIVE     // Currently learning
+  COMPLETED  // Finished all lessons
+  EXPIRED    // Access window ended (future: time-limited courses)
+  REFUNDED   // Payment reversed
+}
+
+/// Payment order lifecycle (Razorpay).
+enum OrderStatus {
+  PENDING    // Created but not paid
+  PAID       // Payment confirmed
+  FAILED     // Payment failed
+  REFUNDED   // Razorpay refund issued
+}
+
+/// Coupon discount type.
+enum CouponType {
+  PERCENTAGE  // e.g. 20% off
+  FIXED       // e.g. ₹500 off (stored in paise)
+}
+
+/// Support ticket lifecycle.
+enum TicketStatus {
+  OPEN        // Newly submitted
+  IN_PROGRESS // Support agent is working on it
+  RESOLVED    // Issue closed
+  ESCALATED   // Passed to ADMIN
+}
+
+/// Ticket priority.
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// USER
+// Unified user model for all roles. Admin model deprecated.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id                String      @id @default(auto()) @map("_id") @db.ObjectId
+
+  // ── Identity ──────────────────────────────────────────────────────────────
+  email             String      @unique
+  name              String
+  phone             String?
+  avatar            String?     // R2 or Google photo URL
+
+  // ── Auth ──────────────────────────────────────────────────────────────────
+  password          String?     // Null for Google OAuth users
+  provider          AuthProvider @default(CREDENTIALS)
+  emailVerified     Boolean     @default(false)
+  verificationToken String?     // One-time token; cleared after verification
+  resetToken        String?     // Password reset token
+  resetTokenExpiry  DateTime?
+
+  // ── Role & Access ─────────────────────────────────────────────────────────
+  role              UserRole    @default(STUDENT)
+  isActive          Boolean     @default(true)  // false = banned/suspended
+  bannedReason      String?
+
+  // ── Instructor profile (populated when role = INSTRUCTOR) ─────────────────
+  instructorBio     String?
+  instructorTitle   String?     // e.g. "Senior SDE @ Amazon"
+  instructorSocials Json?       // { twitter, linkedin, github, youtube }
+
+  // ── Mentor profile (populated when role = MENTOR) ─────────────────────────
+  mentorSpeciality  String?     // e.g. "DSA, System Design"
+  mentorCapacity    Int         @default(10) // max students at once
+
+  // ── Relations ─────────────────────────────────────────────────────────────
+  enrollments       Enrollment[]
+  reviews           Review[]
+  orders            Order[]
+  certificates      Certificate[]
+  lessonProgress    LessonProgress[]
+  tickets           SupportTicket[]  @relation("StudentTickets")
+  assignedTickets   SupportTicket[]  @relation("AgentTickets")
+  mentorStudents    MentorAssignment[] @relation("MentorStudents")
+  studentMentors    MentorAssignment[] @relation("StudentMentors")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  coursesCreated    Course[]
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  lastLoginAt       DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  deletedAt         DateTime?   // Soft delete — never hard-delete user records
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COURSE
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Course {
+  id               String       @id @default(auto()) @map("_id") @db.ObjectId
+  slug             String       @unique
+
+  // ── Core info ─────────────────────────────────────────────────────────────
+  title            String
+  subtitle         String?
+  description      String       // Short (shown in cards)
+  longDescription  String?      // Markdown/rich text for detail page
+
+  // ── Categorization ────────────────────────────────────────────────────────
+  category         String       // development | data | devops | mobile | design
+  level            String       // Beginner | Intermediate | Advanced
+  tags             String[]     // Tech stack chips, e.g. ["React", "Node.js"]
+  language         String       @default("Hindi+English")
+
+  // ── Pricing (in PAISE — e.g. ₹14,999 = 1499900) ─────────────────────────
+  price            Int          // Current selling price
+  originalPrice    Int?         // Struck-through price (shows discount %)
+  currency         String       @default("INR")
+
+  // ── Duration & Content ────────────────────────────────────────────────────
+  duration         String       // Human-readable: "8.5 months"
+  totalModules     Int          @default(0)
+  totalLectures    Int          @default(0)
+  totalProjects    Int          @default(0)
+  totalHours       Float        @default(0) // Sum of all lesson durations
+
+  // ── Media ─────────────────────────────────────────────────────────────────
+  thumbnail        String?      // R2 public URL
+  previewVideoId   String?      // Bunny Stream video ID for the free preview
+  images           String[]     // Additional course images
+
+  // ── Instructor ────────────────────────────────────────────────────────────
+  instructorId     String       @db.ObjectId
+  instructor       User         @relation(fields: [instructorId], references: [id])
+
+  // ── Stats (denormalized — updated via background job or triggers) ─────────
+  studentsEnrolled Int          @default(0)
+  averageRating    Float        @default(0)
+  totalReviews     Int          @default(0)
+
+  // ── Content metadata ──────────────────────────────────────────────────────
+  highlights       String[]     // Bullet-point features ("500+ Video Lectures")
+  whatYouLearn     String[]     // Learning outcomes
+  prerequisites    String[]     // Required prior knowledge
+
+  // ── Display ───────────────────────────────────────────────────────────────
+  status           CourseStatus @default(DRAFT)
+  featured         Boolean      @default(false) // Show in homepage featured section
+  order            Int          @default(0)     // Manual sort order in catalog
+  tag              String?      // Badge: "Most Popular" | "New Batch" | "Coming Soon"
+  accentColor      String?      // Hex color for card accent
+  gradient         String?      // Tailwind gradient classes for card background
+
+  // ── SEO ───────────────────────────────────────────────────────────────────
+  metaTitle        String?
+  metaDescription  String?
+
+  // ── Relations ─────────────────────────────────────────────────────────────
+  modules          Module[]
+  enrollments      Enrollment[]
+  reviews          Review[]
+  orders           Order[]
+  coupons          CouponCourse[]
+  certificates     Certificate[]
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  publishedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  deletedAt        DateTime?
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODULE
+// A Course contains ordered Modules. Each Module contains ordered Lessons.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Module {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  courseId    String   @db.ObjectId
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String?
+  position    Int      // 1-based sort order within the course
+
+  lessons     Lesson[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LESSON
+// Individual video lecture. videoId maps to a Bunny Stream video.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Lesson {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  moduleId     String   @db.ObjectId
+  module       Module   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  title        String
+  description  String?
+  position     Int      // 1-based sort order within the module
+
+  // ── Video (Bunny Stream) ──────────────────────────────────────────────────
+  videoId      String?  // Bunny Stream video GUID
+  duration     Int?     // Duration in seconds (synced from Bunny API)
+  thumbnailUrl String?  // Bunny-generated thumbnail
+
+  // ── Access control ────────────────────────────────────────────────────────
+  isFree       Boolean  @default(false) // Free preview for unenrolled users
+
+  // ── Resources (PDF, code files, links) ───────────────────────────────────
+  resources    LessonResource[]
+
+  // ── Progress tracking ─────────────────────────────────────────────────────
+  lessonProgress LessonProgress[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LESSON RESOURCE
+// Downloadable files or links attached to a lesson.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model LessonResource {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  lessonId  String   @db.ObjectId
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  title     String
+  type      String   // PDF | CODE | LINK | IMAGE
+  url       String   // R2 presigned URL or external link
+  sizeBytes Int?     // File size for display
+
+  createdAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LESSON PROGRESS
+// Tracks how far a student has watched a specific lesson.
+// Updated every ~10 seconds while video is playing.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model LessonProgress {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId         String    @db.ObjectId
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  lessonId       String    @db.ObjectId
+  lesson         Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  enrollmentId   String    @db.ObjectId
+  enrollment     Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  watchedSeconds Int       @default(0)  // Seconds of video watched
+  completed      Boolean   @default(false) // True when watched >= 90% of duration
+  completedAt    DateTime?
+
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([userId, lessonId]) // One progress record per user per lesson
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENROLLMENT
+// Created after successful payment. Links a User to a Course.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Enrollment {
+  id              String           @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId          String           @db.ObjectId
+  user            User             @relation(fields: [userId], references: [id])
+
+  courseId        String           @db.ObjectId
+  course          Course           @relation(fields: [courseId], references: [id])
+
+  // ── Payment reference ─────────────────────────────────────────────────────
+  orderId         String?          @db.ObjectId
+  order           Order?           @relation(fields: [orderId], references: [id])
+
+  // ── Status & Progress ─────────────────────────────────────────────────────
+  status          EnrollmentStatus @default(ACTIVE)
+  progressPercent Float            @default(0)   // 0–100, updated on lesson completion
+  lastLessonId    String?          @db.ObjectId  // Resume from here
+
+  // ── Relations ─────────────────────────────────────────────────────────────
+  lessonProgress  LessonProgress[]
+  certificate     Certificate?
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  enrolledAt      DateTime         @default(now())
+  completedAt     DateTime?
+  updatedAt       DateTime         @updatedAt
+
+  @@unique([userId, courseId]) // One enrollment per user per course
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ORDER
+// Razorpay order. Created before payment, updated after Razorpay callback.
+// Enrollment is created only after status = PAID.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Order {
+  id                  String      @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId              String      @db.ObjectId
+  user                User        @relation(fields: [userId], references: [id])
+
+  courseId            String      @db.ObjectId
+  course              Course      @relation(fields: [courseId], references: [id])
+
+  // ── Pricing snapshot (at time of purchase, in PAISE) ─────────────────────
+  originalAmount      Int         // Full price before discount
+  discountAmount      Int         @default(0)
+  finalAmount         Int         // Amount actually charged
+  currency            String      @default("INR")
+
+  // ── Coupon applied ────────────────────────────────────────────────────────
+  couponId            String?     @db.ObjectId
+  coupon              Coupon?     @relation(fields: [couponId], references: [id])
+  couponCode          String?     // Snapshot of the code used
+
+  // ── Razorpay ──────────────────────────────────────────────────────────────
+  razorpayOrderId     String?     @unique // rzp_order_xxx
+  razorpayPaymentId   String?     @unique // pay_xxx — set after payment
+  razorpaySignature   String?     // Verification signature
+  paymentMethod       String?     // upi | card | netbanking | wallet | emi
+
+  // ── Status ────────────────────────────────────────────────────────────────
+  status              OrderStatus @default(PENDING)
+  failureReason       String?     // Razorpay error message if FAILED
+  metadata            Json?       // Raw Razorpay webhook payload
+
+  // ── Relations ─────────────────────────────────────────────────────────────
+  enrollments         Enrollment[]
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  paidAt              DateTime?
+  refundedAt          DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COUPON
+// Discount codes created by ADMIN or MARKETING.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Coupon {
+  id           String       @id @default(auto()) @map("_id") @db.ObjectId
+
+  code         String       @unique   // e.g. "LAUNCH50" (stored uppercase)
+  description  String?                // Internal note for admin
+
+  // ── Discount ──────────────────────────────────────────────────────────────
+  type         CouponType             // PERCENTAGE or FIXED
+  value        Int                    // 20 = 20% OFF | 50000 = ₹500 OFF (paise)
+  maxDiscount  Int?                   // Cap on PERCENTAGE discount (in paise)
+
+  // ── Usage limits ──────────────────────────────────────────────────────────
+  maxUses      Int?                   // Null = unlimited
+  usedCount    Int          @default(0)
+  perUserLimit Int          @default(1) // How many times one user can use it
+
+  // ── Scope ─────────────────────────────────────────────────────────────────
+  courses      CouponCourse[]         // Empty = applies to all courses
+  isActive     Boolean      @default(true)
+
+  // ── Validity window ───────────────────────────────────────────────────────
+  validFrom    DateTime?
+  validUntil   DateTime?
+
+  // ── Relations ─────────────────────────────────────────────────────────────
+  orders       Order[]
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+/// Join table: which courses a coupon applies to (empty = all courses)
+model CouponCourse {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  couponId  String  @db.ObjectId
+  courseId  String  @db.ObjectId
+  coupon    Coupon  @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  course    Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, courseId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REVIEW
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Review {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId    String   @db.ObjectId
+  user      User     @relation(fields: [userId], references: [id])
+
+  courseId  String   @db.ObjectId
+  course    Course   @relation(fields: [courseId], references: [id])
+
+  rating    Int      // 1–5 stars
+  title     String?
+  comment   String?
+  helpful   Int      @default(0) // Upvote count
+  verified  Boolean  @default(false) // True if user has an active enrollment
+  visible   Boolean  @default(true)  // False = admin moderated out
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, courseId]) // One review per user per course
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CERTIFICATE
+// Generated automatically when a student completes a course (progress = 100%).
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Certificate {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId         String   @db.ObjectId
+  user           User     @relation(fields: [userId], references: [id])
+
+  courseId       String   @db.ObjectId
+  course         Course   @relation(fields: [courseId], references: [id])
+
+  enrollmentId   String   @unique @db.ObjectId
+  enrollment     Enrollment @relation(fields: [enrollmentId], references: [id])
+
+  certificateNumber String @unique // Human-readable: "CGS-2025-00001"
+  pdfUrl         String?  // R2 URL of the generated PDF
+  issuedAt       DateTime @default(now())
+
+  @@unique([userId, courseId]) // One certificate per user per course
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MENTOR ASSIGNMENT
+// Links a MENTOR to a STUDENT (many-to-many).
+// ─────────────────────────────────────────────────────────────────────────────
+
+model MentorAssignment {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+
+  mentorId   String    @db.ObjectId
+  mentor     User      @relation("MentorStudents", fields: [mentorId], references: [id])
+
+  studentId  String    @db.ObjectId
+  student    User      @relation("StudentMentors", fields: [studentId], references: [id])
+
+  courseId   String?   @db.ObjectId  // Optional: assigned for a specific course
+
+  notes      String?   // Mentor's private notes about this student
+  isActive   Boolean   @default(true)
+
+  assignedAt DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([mentorId, studentId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SUPPORT TICKET
+// Created by students (STUDENT role), handled by SUPPORT / ADMIN.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model SupportTicket {
+  id          String          @id @default(auto()) @map("_id") @db.ObjectId
+
+  // ── Submitted by ──────────────────────────────────────────────────────────
+  userId      String          @db.ObjectId
+  user        User            @relation("StudentTickets", fields: [userId], references: [id])
+
+  // ── Assigned to ───────────────────────────────────────────────────────────
+  agentId     String?         @db.ObjectId
+  agent       User?           @relation("AgentTickets", fields: [agentId], references: [id])
+
+  // ── Ticket content ────────────────────────────────────────────────────────
+  subject     String
+  description String
+  courseId    String?         @db.ObjectId // Related course (optional)
+  orderId     String?         @db.ObjectId // Related order (e.g. payment issue)
+  attachments String[]        // R2 URLs of screenshots/files
+
+  // ── Status & Priority ─────────────────────────────────────────────────────
+  status      TicketStatus    @default(OPEN)
+  priority    TicketPriority  @default(MEDIUM)
+
+  // ── Resolution ────────────────────────────────────────────────────────────
+  resolution  String?         // Agent's resolution note
+  replies     TicketReply[]
+
+  // ── Timestamps ────────────────────────────────────────────────────────────
+  resolvedAt  DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+/// A reply thread on a support ticket.
+model TicketReply {
+  id        String        @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId  String        @db.ObjectId
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId  String        @db.ObjectId  // User ID of sender (agent or student)
+  message   String
+  isInternal Boolean      @default(false) // Internal agent note, not visible to student
+  createdAt DateTime      @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NOTIFICATION
+// In-app notifications for all users.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId    String   @db.ObjectId
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title     String
+  body      String
+  type      String   // enrollment | payment | certificate | ticket | announcement
+  link      String?  // Deep link (e.g. /dashboard/courses/xxx)
+  isRead    Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONTACT INQUIRY
+// Submitted via the public landing page contact form.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ContactInquiry {
+  id        String        @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  email     String
+  phone     String?
+  courseId  String?       @db.ObjectId
+  message   String
+  status    InquiryStatus @default(NEW)
+  notes     String?       // Internal agent notes
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+enum InquiryStatus {
+  NEW
+  READ
+  RESPONDED
+  ARCHIVED
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUDIT LOG
+// Immutable record of privileged actions by ADMIN / SUPER_ADMIN.
+// Never delete records from this table.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  actorId    String   @db.ObjectId
+  actor      User     @relation(fields: [actorId], references: [id])
+
+  action     String   // e.g. "COURSE_PUBLISHED" | "USER_BANNED" | "REFUND_ISSUED"
+  resource   String   // e.g. "Course" | "User" | "Order"
+  resourceId String?  // The ID of the affected document
+  metadata   Json?    // Before/after state or relevant context
+  ipAddress  String?
+  userAgent  String?
+
+  createdAt  DateTime @default(now())
+}
