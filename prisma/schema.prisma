@@ -65,7 +65,14 @@ enum EnrollmentStatus {
   REFUNDED   // Payment reversed
 }
 
-/// Payment order lifecycle (Razorpay).
+/// Payment gateway used for an order.
+enum PaymentGateway {
+  RAZORPAY   // INR — card, UPI, netbanking, wallet
+  ESEWA      // NPR — eSewa wallet
+  FREE       // Zero-amount order (100% coupon discount)
+}
+
+/// Payment order lifecycle (Razorpay / eSewa).
 enum OrderStatus {
   PENDING    // Created but not paid
   PAID       // Payment confirmed
@@ -144,6 +151,7 @@ model User {
   notifications     Notification[]
   auditLogs         AuditLog[]
   coursesCreated    Course[]
+  bookmarks         Bookmark[]
 
   // ── Timestamps ────────────────────────────────────────────────────────────
   lastLoginAt       DateTime?
@@ -222,6 +230,7 @@ model Course {
   orders           Order[]
   coupons          CouponCourse[]
   certificates     Certificate[]
+  bookmarks        Bookmark[]
 
   // ── Timestamps ────────────────────────────────────────────────────────────
   publishedAt      DateTime?
@@ -380,7 +389,11 @@ model Order {
   courseId            String      @db.ObjectId
   course              Course      @relation(fields: [courseId], references: [id])
 
-  // ── Pricing snapshot (at time of purchase, in PAISE) ─────────────────────
+  // ── Gateway ───────────────────────────────────────────────────────────────
+  gateway             PaymentGateway @default(RAZORPAY)
+
+  // ── Pricing snapshot (at time of purchase, in smallest currency unit) ─────
+  // Razorpay: PAISE (₹1 = 100 paise) | eSewa: PAISA (Rs1 = 100 paisa)
   originalAmount      Int         // Full price before discount
   discountAmount      Int         @default(0)
   finalAmount         Int         // Amount actually charged
@@ -396,6 +409,11 @@ model Order {
   razorpayPaymentId   String?     @unique // pay_xxx — set after payment
   razorpaySignature   String?     // Verification signature
   paymentMethod       String?     // upi | card | netbanking | wallet | emi
+
+  // ── eSewa ─────────────────────────────────────────────────────────────────
+  esewaTransactionUuid String?    // Our UUID sent to eSewa (= transaction_uuid)
+  esewaTransactionCode String?    // Returned by eSewa on success (transaction_code)
+  esewaRefId           String?    // Returned by eSewa status check (ref_id)
 
   // ── Status ────────────────────────────────────────────────────────────────
   status              OrderStatus @default(PENDING)
@@ -601,6 +619,26 @@ model Notification {
   isRead    Boolean  @default(false)
 
   createdAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BOOKMARK
+// Student saves a course to revisit later. Unenrolled students can bookmark
+// courses they haven't purchased yet; enrolled students can also bookmark.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Bookmark {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  userId    String   @db.ObjectId
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  courseId  String   @db.ObjectId
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, courseId]) // One bookmark per user per course
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

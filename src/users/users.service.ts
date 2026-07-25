@@ -189,7 +189,7 @@ export class UsersService {
 
   async login(dto: LoginUserDto) {
     const user = await this.prisma.user.findFirst({
-      where: { email: dto.email, deletedAt: null },
+      where: { email: dto.email }, // deletedAt: null omitted — MongoDB null-filter limitation
     });
 
     if (!user) throw new UnauthorizedException('Invalid email or password');
@@ -242,7 +242,7 @@ export class UsersService {
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findFirst({
-      where: { id: userId, deletedAt: null },
+      where: { id: userId }, // deletedAt: null omitted — MongoDB null-filter limitation
       select: {
         ...USER_SELECT,
         _count: {

@@ -1,4 +1,8 @@
-import { Controller, Post, Get, Body, Headers, Param, Query, UseGuards, Request } from '@nestjs/common';
+import {
+  Controller, Post, Get, Body, Headers, Query,
+  Param, Res, UseGuards, Request,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
@@ -9,37 +13,61 @@ import { AdminGuard } from '../auth/guard/admin.guard';
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
-  /** Create a Razorpay order — student initiates checkout */
+  // ─── Create order (student picks gateway) ─────────────────────────────────
   @Post()
   @UseGuards(UserGuard)
   createOrder(@Request() req: any, @Body() dto: CreateOrderDto) {
     return this.ordersService.createOrder(req.user.sub, dto);
   }
 
-  /** Verify payment after Razorpay callback */
+  // ─── Verify payment after client-side callback ─────────────────────────────
   @Post('verify')
   @UseGuards(UserGuard)
   verifyPayment(@Request() req: any, @Body() dto: VerifyPaymentDto) {
     return this.ordersService.verifyPayment(req.user.sub, dto);
   }
 
-  /** Razorpay webhook — no auth, signature verified inside */
-  @Post('webhook')
-  handleWebhook(
+  // ─── Razorpay webhook ─────────────────────────────────────────────────────
+  /** No auth — Razorpay calls this directly. Signature verified inside. */
+  @Post('webhook/razorpay')
+  handleRazorpayWebhook(
     @Body() body: any,
     @Headers('x-razorpay-signature') signature: string,
   ) {
-    return this.ordersService.handleWebhook(body, signature);
+    return this.ordersService.handleRazorpayWebhook(body, signature);
   }
 
-  /** Student: get own order history */
+  // ─── eSewa success redirect ────────────────────────────────────────────────
+  /**
+   * eSewa redirects GET /orders/esewa/success?data=<base64>
+   * We decode, verify, activate enrollment, then redirect to the frontend
+   * success/failure page where the student sees the result.
+   */
+  @Get('esewa/success')
+  async esewaSuccess(
+    @Query('data') dataB64: string,
+    @Res() res: Response,
+  ) {
+    const redirectUrl = await this.ordersService.handleEsewaSuccess(dataB64 ?? '');
+    return res.redirect(302, redirectUrl);
+  }
+
+  // ─── eSewa failure redirect ────────────────────────────────────────────────
+  /** eSewa redirects here when payment fails or user cancels */
+  @Get('esewa/failure')
+  esewaFailure(@Res() res: Response) {
+    const appUrl = process.env.APP_URL ?? 'http://localhost:3000';
+    return res.redirect(302, `${appUrl}/payment/esewa/failure?error=cancelled`);
+  }
+
+  // ─── Student: own order history ───────────────────────────────────────────
   @Get('mine')
   @UseGuards(UserGuard)
   getMyOrders(@Request() req: any) {
     return this.ordersService.getMyOrders(req.user.sub);
   }
 
-  /** Admin: get all orders */
+  // ─── Admin: all orders ────────────────────────────────────────────────────
   @Get()
   @UseGuards(AdminGuard)
   findAll(@Query('status') status?: string) {

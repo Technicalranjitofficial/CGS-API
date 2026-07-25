@@ -18,10 +18,14 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { UpsertProgressDto } from './dto/upsert-progress.dto';
+import { CertificatesService } from '../certificates/certificates.service';
 
 @Injectable()
 export class LessonProgressService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly certificatesService: CertificatesService,
+  ) {}
 
   /** Get all lesson progress records for one enrollment */
   async getByEnrollment(enrollmentId: string, userId: string) {
@@ -105,14 +109,21 @@ export class LessonProgressService {
       if (progressPercent >= 100) {
         updateData.status = 'COMPLETED';
         updateData.completedAt = new Date();
-        // Certificate generation will be handled by CertificatesService
-        // triggered by an event or a post-update hook (Phase 4)
       }
 
       await this.prisma.enrollment.update({
         where: { id: enrollmentId },
         data: updateData,
       });
+
+      // Issue certificate when enrollment completes (idempotent — safe to call multiple times)
+      if (progressPercent >= 100) {
+        void this.certificatesService
+          .issue(enrollment.userId, enrollment.courseId, enrollmentId)
+          .catch((err) =>
+            console.error('[LessonProgress] Certificate issue failed:', err),
+          );
+      }
     } catch {
       // Non-critical — log but don't fail the progress save
       console.error('[LessonProgress] Failed to recalculate enrollment progress');

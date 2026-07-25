@@ -1,0 +1,320 @@
+/**
+ * Seed all 9 remaining courses (excluding Sigma which already exists).
+ * Run: npx ts-node -r tsconfig-paths/register scripts/seed-courses.ts
+ */
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+async function main() {
+  // Get instructor id
+  const instructor = await prisma.user.findFirst({
+    where: { role: 'INSTRUCTOR' },
+    select: { id: true, name: true },
+  });
+  if (!instructor) {
+    console.error('No INSTRUCTOR user found. Run create-instructor.ts first.');
+    process.exit(1);
+  }
+  console.log(`Using instructor: ${instructor.name} (${instructor.id})`);
+
+  const courses = [
+    {
+      slug:          'alpha-plus-dsa-java-cpp',
+      title:         'Alpha Plus — DSA in Java/C++',
+      subtitle:      'Master Data Structures & Algorithms',
+      description:   'Start from zero and master DSA with 400+ problems. Step-by-step explanations with multiple approaches for every problem. Java and C++ tracks available.',
+      longDescription: 'Alpha Plus is purpose-built for students who want laser-focus on DSA. Starting from programming fundamentals, the course covers every major data structure and algorithm with 300+ hand-picked problems. Each problem is solved with multiple approaches — brute force, optimized, and optimal — so you build genuine intuition, not just memorization. Available in both Java and C++.',
+      category:      'DSA',
+      level:         'BEGINNER',
+      price:         799900,
+      originalPrice: 1399900,
+      duration:      '4 months',
+      tag:           'Beginner Friendly',
+      accentColor:   '#22d3ee',
+      gradient:      'from-cyan-600/80 to-blue-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['Java', 'C++', 'DSA', 'Algorithms', 'Competitive Programming'],
+      highlights:    ['400+ Video Lectures', '300+ Coding Problems', 'Live Doubt Sessions', 'Certificate', 'Contest Prep', 'Pattern-based approach'],
+      whatYouLearn:  [
+        'Build a strong foundation in programming with Java or C++',
+        'Master every major data structure with real interview problems',
+        'Learn to identify problem patterns and apply the right approach',
+        'Optimize solutions for time and space complexity',
+        'Prepare for competitive programming contests',
+        'Develop problem-solving intuition that transfers to any language',
+      ],
+      prerequisites: ['No prior coding experience needed', 'Basic math understanding', 'Dedication of 2-3 hours daily'],
+      thumbnail:     'https://images.unsplash.com/photo-1516116216624-53e697fedbea?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         2,
+    },
+    {
+      slug:          'delta-full-stack-web-dev',
+      title:         'Delta — Full Stack Web Dev',
+      subtitle:      'MERN Stack Development',
+      description:   'Go from zero to full-stack developer. Build 10+ real-world apps with React, Node.js, MongoDB, and deploy to production. Includes cloud hosting.',
+      longDescription: 'Delta is for builders. Starting from HTML and going all the way to deploying full-stack applications on the cloud. The course covers React 19, Node.js, Express, MongoDB, Tailwind CSS, authentication, REST APIs, and production deployment. Every module ends with a project you can show employers.',
+      category:      'Web Development',
+      level:         'BEGINNER',
+      price:         999900,
+      originalPrice: 1799900,
+      duration:      '5 months',
+      tag:           'New Batch',
+      accentColor:   '#34d399',
+      gradient:      'from-emerald-600/80 to-teal-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['React', 'Node.js', 'MongoDB', 'Express', 'MERN', 'Tailwind'],
+      highlights:    ['500+ Video Lectures', '10+ Real Projects', 'Resume Building', 'Job Assistance', 'GitHub Portfolio', 'Cloud Deployment'],
+      whatYouLearn:  [
+        'Build responsive, modern UIs with React 19 and Tailwind CSS',
+        'Create RESTful APIs with Node.js, Express, and MongoDB',
+        'Implement authentication, authorization, and security best practices',
+        'Deploy applications to AWS, Vercel, and Railway',
+        'Use Git/GitHub professionally',
+        'Build a portfolio that stands out to recruiters',
+      ],
+      prerequisites: ['Basic computer literacy', 'No prior web development experience needed', 'Willingness to build projects'],
+      thumbnail:     'https://images.unsplash.com/photo-1593720213428-28a5b9e94613?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         3,
+    },
+    {
+      slug:          'ai-machine-learning',
+      title:         'AI & Machine Learning',
+      subtitle:      'Python + Deep Learning + NLP',
+      description:   'Learn Python, scikit-learn, TensorFlow, and build AI/ML projects from scratch. Includes cloud deployment and MLOps fundamentals.',
+      longDescription: 'Our upcoming AI & Machine Learning course covers the complete ML pipeline — from data cleaning and feature engineering through model training, evaluation, and production deployment. You will build real projects including sentiment analysis, recommendation systems, and image classification.',
+      category:      'Machine Learning',
+      level:         'INTERMEDIATE',
+      price:         1199900,
+      originalPrice: 1999900,
+      duration:      '6 months',
+      tag:           'Coming Soon',
+      accentColor:   '#a78bfa',
+      gradient:      'from-violet-600/80 to-fuchsia-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['Python', 'TensorFlow', 'PyTorch', 'scikit-learn', 'NLP', 'Deep Learning'],
+      highlights:    ['Python Fundamentals', 'ML Algorithms', 'Deep Learning & NLP', 'Cloud Deployment', 'Capstone Project'],
+      whatYouLearn:  [
+        'Master Python for data science and ML',
+        'Implement ML algorithms from scratch and with scikit-learn',
+        'Build deep learning models with TensorFlow/PyTorch',
+        'Apply NLP techniques to text data',
+        'Deploy ML models to production on AWS/GCP',
+      ],
+      prerequisites: ['Basic math (linear algebra, statistics)', 'Some programming experience helpful'],
+      thumbnail:     'https://images.unsplash.com/photo-1677442135703-1787eea5ce01?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         4,
+    },
+    {
+      slug:          'frontend-mastery-react-nextjs',
+      title:         'Frontend Mastery — React & Next.js',
+      subtitle:      'Modern UI Engineering',
+      description:   'Master React 19, Next.js 16, TypeScript, Tailwind CSS, and Framer Motion. Build production-grade apps with SSR, RSC, and performance optimization.',
+      longDescription: 'Become a frontend engineering expert. This course goes deep on React 19 concurrent features, Next.js 16 App Router, TypeScript, Tailwind CSS v4, and Framer Motion animations. You will build a full design system, an e-commerce storefront, and a SaaS dashboard — all production-ready.',
+      category:      'Web Development',
+      level:         'INTERMEDIATE',
+      price:         899900,
+      originalPrice: 1599900,
+      duration:      '4 months',
+      tag:           'Trending',
+      accentColor:   '#38bdf8',
+      gradient:      'from-sky-600/80 to-indigo-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['React', 'Next.js', 'TypeScript', 'Tailwind CSS', 'Framer Motion'],
+      highlights:    ['React 19 + Next.js 16', 'TypeScript Deep Dive', 'Animation & Design Systems', 'Performance Optimization', 'Portfolio Projects'],
+      whatYouLearn:  [
+        'Build production apps with React 19 and Next.js 16',
+        'TypeScript for type-safe applications',
+        'Create stunning animations with Framer Motion',
+        'Master Tailwind CSS for rapid UI development',
+        'Optimise Core Web Vitals and Lighthouse scores',
+      ],
+      prerequisites: ['Basic HTML/CSS/JS knowledge', 'Familiarity with any programming language'],
+      thumbnail:     'https://images.unsplash.com/photo-1633356122544-f134324a6cee?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         5,
+    },
+    {
+      slug:          'backend-engineering-nodejs-go',
+      title:         'Backend Engineering — Node.js & Go',
+      subtitle:      'Scalable Systems & APIs',
+      description:   'Build scalable backend systems with Node.js and Go. Cover microservices, databases, caching, message queues, and system design patterns.',
+      longDescription: 'Master backend engineering with two powerful languages. You will build production REST and GraphQL APIs with Node.js, then learn Go for high-performance services. Topics include PostgreSQL, Redis caching, message queues with RabbitMQ, Docker, and basic microservices architecture.',
+      category:      'Web Development',
+      level:         'ADVANCED',
+      price:         1099900,
+      originalPrice: 1899900,
+      duration:      '5 months',
+      tag:           'Advanced',
+      accentColor:   '#f97316',
+      gradient:      'from-orange-600/80 to-red-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['Node.js', 'Go', 'PostgreSQL', 'Redis', 'Docker', 'Microservices'],
+      highlights:    ['Node.js + Express', 'Go Fundamentals', 'System Design', 'PostgreSQL + Redis', 'Docker & CI/CD'],
+      whatYouLearn:  [
+        'Build production REST and GraphQL APIs with Node.js',
+        'Master Go for high-performance backends',
+        'Implement caching strategies with Redis',
+        'Design scalable microservices architectures',
+        'Deploy with Docker and set up CI/CD pipelines',
+      ],
+      prerequisites: ['JavaScript/TypeScript basics', 'Understanding of HTTP and APIs', 'Basic database knowledge'],
+      thumbnail:     'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         6,
+    },
+    {
+      slug:          'devops-cloud-aws-docker',
+      title:         'DevOps & Cloud — AWS + Docker',
+      subtitle:      'Infrastructure & Automation',
+      description:   'Master Docker, Kubernetes, AWS, Terraform, and CI/CD pipelines. Learn to deploy, scale, and monitor production applications like a pro.',
+      longDescription: 'Learn to deploy, scale, and monitor production applications. This course covers Docker containerisation, Kubernetes orchestration, AWS core services (EC2, S3, Lambda, RDS, CloudFront), Terraform infrastructure-as-code, GitHub Actions CI/CD, and Prometheus/Grafana monitoring.',
+      category:      'DevOps',
+      level:         'INTERMEDIATE',
+      price:         949900,
+      originalPrice: 1699900,
+      duration:      '4 months',
+      tag:           'New',
+      accentColor:   '#fbbf24',
+      gradient:      'from-amber-600/80 to-orange-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['Docker', 'Kubernetes', 'AWS', 'Terraform', 'CI/CD', 'GitHub Actions'],
+      highlights:    ['Docker & Kubernetes', 'AWS Core Services', 'Terraform IaC', 'CI/CD Pipelines', 'Monitoring & Logging'],
+      whatYouLearn:  [
+        'Containerize applications with Docker and Compose',
+        'Orchestrate containers with Kubernetes',
+        'Deploy and manage infrastructure on AWS',
+        'Automate infrastructure with Terraform',
+        'Build CI/CD pipelines with GitHub Actions',
+      ],
+      prerequisites: ['Basic Linux command line', 'Some backend development experience', 'Understanding of networking basics'],
+      thumbnail:     'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         7,
+    },
+    {
+      slug:          'mobile-dev-react-native',
+      title:         'Mobile Dev — React Native',
+      subtitle:      'Cross-Platform App Development',
+      description:   'Build beautiful, performant mobile apps for iOS and Android with React Native. From setup to App Store deployment with real-world projects.',
+      longDescription: 'Build cross-platform mobile apps from scratch to App Store and Google Play deployment. This course covers React Native with Expo, navigation patterns, state management with Zustand and Redux Toolkit, push notifications, native modules, animations with Reanimated 3, and in-app purchases.',
+      category:      'Mobile Development',
+      level:         'INTERMEDIATE',
+      price:         849900,
+      originalPrice: 1499900,
+      duration:      '3.5 months',
+      tag:           'Hot',
+      accentColor:   '#fb7185',
+      gradient:      'from-rose-600/80 to-pink-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['React Native', 'Expo', 'iOS', 'Android', 'Zustand', 'Reanimated'],
+      highlights:    ['React Native + Expo', 'Native Modules', 'State Management', 'App Store Deployment', 'Push Notifications'],
+      whatYouLearn:  [
+        'Build iOS and Android apps from a single codebase',
+        'Implement native features and smooth animations',
+        'Handle state management at scale with Zustand',
+        'Deploy to App Store and Google Play',
+        'Integrate push notifications and in-app purchases',
+      ],
+      prerequisites: ['React basics', 'JavaScript ES6+', 'Basic understanding of mobile UX'],
+      thumbnail:     'https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         8,
+    },
+    {
+      slug:          'system-design-lld-hld',
+      title:         'System Design — LLD + HLD',
+      subtitle:      'Architect Scalable Systems',
+      description:   'Master low-level and high-level system design. Design Twitter, Uber, Netflix from scratch. Prepare for senior engineer and architect interviews.',
+      longDescription: 'Design Twitter, Uber, and Netflix from scratch. This course covers the full spectrum of system design — SOLID principles, design patterns (Factory, Observer, Strategy, Decorator), low-level design with UML, high-level distributed systems design (load balancing, sharding, CAP theorem, eventual consistency), and real interview walkthroughs from FAANG.',
+      category:      'System Design',
+      level:         'ADVANCED',
+      price:         1299900,
+      originalPrice: 2199900,
+      duration:      '3 months',
+      tag:           'Advanced',
+      accentColor:   '#94a3b8',
+      gradient:      'from-slate-600/80 to-zinc-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['System Design', 'LLD', 'HLD', 'Design Patterns', 'SOLID', 'Distributed Systems'],
+      highlights:    ['Low-Level Design', 'High-Level Design', 'Design Patterns', 'Database Sharding', 'Real Interview Questions'],
+      whatYouLearn:  [
+        'Design large-scale distributed systems from scratch',
+        'Apply SOLID principles and design patterns confidently',
+        'Handle scalability, availability, and consistency trade-offs',
+        'Crack system design interviews at FAANG companies',
+        'Build a system design portfolio with real case studies',
+      ],
+      prerequisites: ['2+ years of programming experience', 'Understanding of databases and networking', 'Familiarity with at least one backend language'],
+      thumbnail:     'https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         9,
+    },
+    {
+      slug:          'data-science-analytics',
+      title:         'Data Science & Analytics',
+      subtitle:      'Python + SQL + Visualization',
+      description:   'Become a data analyst or data scientist. Master Python, Pandas, SQL, Tableau, and statistical methods for real-world business insights.',
+      longDescription: 'Master the complete data science workflow — data collection, cleaning, exploration, statistical analysis, machine learning basics, and visualization. You will work on real datasets from e-commerce, healthcare, and finance, building a portfolio of 7+ data projects.',
+      category:      'Data Science',
+      level:         'BEGINNER',
+      price:         999900,
+      originalPrice: 1799900,
+      duration:      '5 months',
+      tag:           'New',
+      accentColor:   '#2dd4bf',
+      gradient:      'from-teal-600/80 to-cyan-700/90',
+      featured:      false,
+      status:        'PUBLISHED' as const,
+      tags:          ['Python', 'Pandas', 'SQL', 'Tableau', 'Statistics', 'NumPy'],
+      highlights:    ['Python + Pandas', 'SQL Mastery', 'Data Visualization', 'Statistical Analysis', 'Capstone Project'],
+      whatYouLearn:  [
+        'Analyse and visualize data with Python and Pandas',
+        'Write complex SQL queries for data extraction and transformation',
+        'Build interactive dashboards with Tableau and Plotly',
+        'Apply statistical methods to derive business insights',
+        'Present data stories that drive decisions',
+      ],
+      prerequisites: ['Basic math and statistics', 'No prior programming needed', 'Curiosity about data-driven decisions'],
+      thumbnail:     'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=800&h=450&fit=crop&auto=format&q=80',
+      order:         10,
+    },
+  ];
+
+  let created = 0;
+  let skipped = 0;
+
+  for (const course of courses) {
+    const exists = await prisma.course.findUnique({ where: { slug: course.slug } });
+    if (exists) {
+      console.log(`  SKIP  ${course.slug} (already exists)`);
+      skipped++;
+      continue;
+    }
+
+    await prisma.course.create({
+      data: {
+        ...course,
+        instructorId:  instructor.id,
+        currency:      'INR',
+        images:        [],
+        totalModules:  0,
+        totalLectures: 0,
+        totalProjects: 0,
+        totalHours:    0,
+        language:      'Hindi+English',
+      },
+    });
+    console.log(`  ✅ Created  ${course.title}`);
+    created++;
+  }
+
+  console.log(`\nDone — created: ${created}, skipped: ${skipped}`);
+}
+
+main()
+  .catch((e) => { console.error('❌', e); process.exit(1); })
+  .finally(() => prisma.$disconnect());

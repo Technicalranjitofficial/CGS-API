@@ -38,7 +38,8 @@ export class AdminService {
           email: dto.email,
           role: { in: ['ADMIN', 'SUPER_ADMIN'] },
           isActive: true,
-          deletedAt: null,
+          // Skip deletedAt: null — on MongoDB, Prisma's null filter does not match
+          // documents where the field was set to null explicitly at creation time.
         },
       });
 
@@ -128,9 +129,9 @@ export class AdminService {
     try {
       const user = await this.prisma.user.findFirst({
         where: {
-          id:        userId,
-          role:      { in: ['ADMIN', 'SUPER_ADMIN'] },
-          deletedAt: null,
+          id:   userId,
+          role: { in: ['ADMIN', 'SUPER_ADMIN'] },
+          // Skip deletedAt: null — MongoDB null-filter limitation (see login above)
         },
         select: {
           id:          true,
@@ -157,9 +158,11 @@ export class AdminService {
     try {
       return this.prisma.user.findMany({
         where: {
-          role:      'INSTRUCTOR',
-          isActive:  true,
-          deletedAt: null,
+          role:     'INSTRUCTOR',
+          isActive: true,
+          // Note: avoid `deletedAt: null` on MongoDB — Prisma's null filter does not
+          // match documents where the field was explicitly written as null at creation.
+          // Use `isActive: true` as the soft-delete guard instead.
           ...(search
             ? {
                 OR: [
@@ -195,8 +198,8 @@ export class AdminService {
     try {
       return this.prisma.user.findMany({
         where: {
-          role:      'STUDENT',
-          deletedAt: null,
+          role: 'STUDENT',
+          // Skip deletedAt: null — MongoDB null-filter limitation
           ...(search
             ? {
                 OR: [
@@ -242,10 +245,10 @@ export class AdminService {
       ] = await Promise.all([
         // Count only active students (not staff)
         this.prisma.user.count({
-          where: { role: 'STUDENT', isActive: true, deletedAt: null },
+          where: { role: 'STUDENT', isActive: true },
         }),
         this.prisma.course.count({
-          where: { status: 'PUBLISHED', deletedAt: null },
+          where: { status: 'PUBLISHED' },
         }),
         this.prisma.enrollment.count(),
         this.prisma.review.count({ where: { visible: true } }),

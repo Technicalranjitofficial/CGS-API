@@ -19,6 +19,7 @@ import { CertificatesModule } from './certificates/certificates.module';
 import { SupportModule } from './support/support.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuditModule } from './audit/audit.module';
+import { BookmarksModule } from './bookmarks/bookmarks.module';
 
 import { PrismaService } from './prisma.service';
 
@@ -51,6 +52,7 @@ import { PrismaService } from './prisma.service';
     SupportModule,
     NotificationsModule,
     AuditModule,
+    BookmarksModule,
   ],
   providers: [PrismaService],
 })

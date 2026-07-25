@@ -14,7 +14,7 @@ export class CoursesService {
   async findAll() {
     try {
       return this.prisma.course.findMany({
-        where: { deletedAt: null },
+        where: {},   // deletedAt: null omitted — MongoDB null-filter doesn't match explicitly-null fields
         orderBy: { order: 'asc' },
         include: {
           instructor: { select: { name: true, avatar: true, instructorTitle: true } },
@@ -28,9 +28,20 @@ export class CoursesService {
 
   async findById(id: string) {
     const course = await this.prisma.course.findFirst({
-      where: { id, deletedAt: null },
+      where: { id },   // deletedAt: null omitted — same MongoDB null-filter limitation
       include: {
         instructor: { select: { id: true, name: true, avatar: true, instructorBio: true } },
+        modules: {
+          orderBy: { position: 'asc' },
+          include: {
+            lessons: {
+              orderBy: { position: 'asc' },
+              include: {
+                resources: true,
+              },
+            },
+          },
+        },
         _count: { select: { enrollments: true, reviews: true } },
       },
     });
@@ -40,7 +51,7 @@ export class CoursesService {
 
   async findBySlug(slug: string) {
     const course = await this.prisma.course.findFirst({
-      where: { slug, deletedAt: null },
+      where: { slug },   // deletedAt: null omitted — same MongoDB null-filter limitation
       include: {
         instructor: { select: { id: true, name: true, avatar: true, instructorBio: true } },
         reviews: {
@@ -89,7 +100,7 @@ export class CoursesService {
   }
 
   async update(id: string, dto: UpdateCourseDto) {
-    const course = await this.prisma.course.findFirst({ where: { id, deletedAt: null } });
+    const course = await this.prisma.course.findFirst({ where: { id } });
     if (!course) throw new NotFoundException('Course not found');
 
     // Extract instructorId separately — it maps to a relation, not a plain field
@@ -106,7 +117,7 @@ export class CoursesService {
 
   /** Soft delete — enrolled students retain access */
   async remove(id: string) {
-    const course = await this.prisma.course.findFirst({ where: { id, deletedAt: null } });
+    const course = await this.prisma.course.findFirst({ where: { id } });
     if (!course) throw new NotFoundException('Course not found');
     await this.prisma.course.update({ where: { id }, data: { deletedAt: new Date() } });
     return { message: 'Course archived successfully' };

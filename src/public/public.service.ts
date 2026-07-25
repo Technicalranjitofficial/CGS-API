@@ -85,7 +85,7 @@ export class PublicService {
     featured?: string;
   }) {
     try {
-      const where: any = { status: 'PUBLISHED', deletedAt: null };
+      const where: any = { status: 'PUBLISHED' }; // deletedAt: null omitted — MongoDB null-filter limitation
       if (filters.category) where.category = filters.category;
       if (filters.level) where.level = filters.level;
       if (filters.featured === 'true') where.featured = true;
@@ -107,8 +107,7 @@ export class PublicService {
       const course = await this.prisma.course.findFirst({
         where: {
           status: 'PUBLISHED',
-          deletedAt: null,
-          OR: [{ slug }, { id: slug }],
+          slug,  // match by slug only — id field is @db.ObjectId and rejects non-hex strings
         },
         include: {
           instructor: { select: { id: true, name: true, avatar: true, instructorBio: true, instructorTitle: true } },
@@ -117,7 +116,7 @@ export class PublicService {
             include: {
               lessons: {
                 orderBy: { position: 'asc' },
-                select: { id: true, title: true, position: true, duration: true, isFree: true },
+                select: { id: true, title: true, position: true, duration: true, isFree: true, videoId: true },
               },
             },
           },
@@ -127,6 +126,7 @@ export class PublicService {
       return course;
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
+      console.error('[getCourseBySlug] error:', error);
       throw new InternalServerErrorException('Failed to fetch course');
     }
   }
@@ -134,7 +134,7 @@ export class PublicService {
   async getCourseReviews(slug: string, page: number, limit: number) {
     try {
       const course = await this.prisma.course.findFirst({
-        where: { status: 'PUBLISHED', deletedAt: null, OR: [{ slug }, { id: slug }] },
+        where: { status: 'PUBLISHED', slug }, // id fallback removed — @db.ObjectId rejects non-hex slugs
         select: { id: true },
       });
 
